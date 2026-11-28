@@ -181,6 +181,14 @@ def run_once(config, *, now=None, client_factory=None, probe=False, preview=Fals
                 try:
                     client = factory(account.read_token_file)
                     snapshot = client.collect(account, now, include_rated=fetch_rated)
+                    # Only this collection can prove liveness, before adding hourly cached evidence.
+                    provider_read_succeeded = (
+                        any(status == 'complete' for source, status in snapshot.coverage.items()
+                            if source.startswith('subscriptions.'))
+                        or snapshot.coverage.get('billing_info') == 'parsed'
+                        or bool(snapshot.rated_charges)
+                        or any(row.value is not None for row in snapshot.observations)
+                    )
                     if not probe and not preview:
                         snapshot = _rated_snapshot(store, account, snapshot, now, fetch_rated)
                         store.save_snapshot(snapshot)
@@ -195,6 +203,7 @@ def run_once(config, *, now=None, client_factory=None, probe=False, preview=Fals
                 except RunDeadline:
                     raise
                 except (CloudflareError, OSError, ValueError, TypeError, KeyError):
+                    provider_read_succeeded = False
                     snapshot = Snapshot(account.account_id, (), (), (), {'collection': 'unknown'}, now)
                     decisions = (Decision(ResourceKey(account.account_id, 'account', 'monitor'),
                                           'unknown', 'collection_failed', metric='collection'),)
@@ -219,6 +228,7 @@ def run_once(config, *, now=None, client_factory=None, probe=False, preview=Fals
                 if 'tripped' in statuses or 'warning' in statuses:
                     conditions.add(4)
                 report['accounts'].append({'account_ref': label, 'coverage': report_coverage(snapshot.coverage),
+                    'provider_read_succeeded': provider_read_succeeded,
                     'decisions': [{'scope': d.key.scope, 'resource_ref': resource_label(d.key), 'status': d.status,
                                    'reason_code': d.reason_code, 'metric': d.metric,
                                    'value': str(d.value) if d.value is not None else None,
@@ -338,6 +348,8 @@ def _prepare_cutoff(config, args):
 
 
 def main(argv=None):
+    # The managed service has a 240s timeout. Leave time for startup and shutdown.
+    heartbeat_deadline = time.monotonic() + 240 - 5
     parser = argparse.ArgumentParser(description='Cloudflare budget guard with explicitly armed Worker cutoffs; not a guaranteed bill cap.')
     parser.add_argument('command', choices=('validate', 'show-policy', 'probe', 'run', 'status', 'rearm', 'enforce-preview', 'prepare-cutoff', 'test-notification'))
     parser.add_argument('--config', type=Path, required=True)
@@ -429,12 +441,14 @@ def main(argv=None):
     print(json.dumps(report, sort_keys=True, allow_nan=False,
                      indent=2 if args.command == 'show-policy' else None), flush=True)
     if heartbeat_file is not None:
-        if any(decision['reason_code'] == 'collection_failed'
-               for account in report['accounts'] for decision in account['decisions']):
+        remaining = heartbeat_deadline - time.monotonic()
+        if not all(account['provider_read_succeeded'] for account in report['accounts']):
             outcome = 'skipped_collection_failed'
+        elif remaining <= 0:
+            outcome = 'skipped_service_deadline'
         else:
             try:
-                with time_budget(12):
+                with time_budget(min(12, remaining)):
                     outcome = ping_healthchecks(heartbeat_file)
             except RunDeadline:
                 outcome = 'transport_deadline'

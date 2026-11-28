@@ -1,12 +1,15 @@
 import contextlib
 import io
 import json
+import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from cfguard.models import Config
+from cfguard.cloudflare import Client, HttpResponse
+from cfguard.models import AccountConfig, Config
 from cfguard.notify import ping_healthchecks
 from cfguard.runner import RunDeadline, main
 
@@ -16,6 +19,55 @@ URL_FILE = Path('/private/healthchecks.url')
 
 
 class HealthchecksTests(unittest.TestCase):
+    def scheduled_collection(self, root, account_ids, responses):
+        token = root / 'token'
+        token.write_text('synthetic-token')
+        token.chmod(0o600)
+        url_file = root / 'check'
+        url_file.write_text(URL)
+        url_file.chmod(0o600)
+        accounts = tuple(AccountConfig(key, key, token, 1, Decimal('0'), 'USD') for key in account_ids)
+        config = Config(accounts=accounts, state_dir=root / 'state', healthchecks_ping_url_file=url_file)
+
+        def transport(request, timeout):
+            for suffix, result in responses.items():
+                if request.full_url.endswith(suffix):
+                    return HttpResponse(200, json.dumps({'success': True, 'result': result}).encode(), {})
+            return HttpResponse(403, b'', {})
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch('cfguard.runner.load_config', return_value=config), \
+                patch.object(Client, '_transport', side_effect=transport), \
+                patch('cfguard.notify._post', return_value=200) as post, \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            main(['run', '--scheduled', '--config', '/unused'])
+        return json.loads(stdout.getvalue()), stderr.getvalue(), post.call_count
+
+    def test_any_account_without_a_live_read_suppresses_ping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.subTest('all reads denied'):
+                _, outcome, posts = self.scheduled_collection(root, ('first',), {})
+                self.assertEqual((posts, outcome), (0, 'healthchecks heartbeat: skipped_collection_failed\n'))
+            with self.subTest('only subscriptions available'):
+                responses = {'/accounts/first/subscriptions': []}
+                report, outcome, posts = self.scheduled_collection(root, ('first',), responses)
+                self.assertEqual(report['collection'], 'unknown')
+                self.assertEqual((posts, outcome), (1, 'healthchecks heartbeat: accepted\n'))
+            with self.subTest('second account unavailable'):
+                _, outcome, posts = self.scheduled_collection(root, ('first', 'second'), responses)
+                self.assertEqual((posts, outcome), (0, 'healthchecks heartbeat: skipped_collection_failed\n'))
+
+    def test_cached_billing_metadata_cannot_authorize_heartbeat(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            responses = {'/billable-usage/info': {'covered': False, 'subscriptions': []}}
+            _, _, posts = self.scheduled_collection(root, ('first',), responses)
+            self.assertEqual(posts, 1)
+            report, outcome, posts = self.scheduled_collection(root, ('first',), {})
+            self.assertEqual(report['accounts'][0]['coverage']['billing_info'], 'parsed')
+            self.assertEqual((posts, outcome), (0, 'healthchecks heartbeat: skipped_collection_failed\n'))
+
     def test_ping_retries_transient_failure_without_sending_run_data(self):
         for first_error in (OSError(URL), HTTPError(URL, 503, URL, None, None)):
             with self.subTest(error=type(first_error)), \
@@ -38,8 +90,8 @@ class HealthchecksTests(unittest.TestCase):
             self.assertEqual(ping_healthchecks(URL_FILE), 'http_404')
             post.assert_called_once()
 
-    def invoke(self, command, reason='collection_complete', code=5, *, deadline=False, configured=True):
-        report = {'collection': 'unknown', 'accounts': [{'decisions': [{'reason_code': reason}]}]}
+    def invoke(self, command, provider_read=True, code=5, *, deadline=False, configured=True):
+        report = {'collection': 'unknown', 'accounts': [{'provider_read_succeeded': provider_read}]}
         config = Config(healthchecks_ping_url_file=URL_FILE if configured else None)
         stdout, stderr = io.StringIO(), io.StringIO()
         with patch('cfguard.runner.load_config', return_value=config), \
@@ -62,8 +114,19 @@ class HealthchecksTests(unittest.TestCase):
                 self.assertEqual(self.invoke(['run', '--scheduled'], code=code),
                                  (code, 1, 1, 'healthchecks heartbeat: transport_error\n'))
 
+    def test_slow_run_preserves_exit_and_bounds_heartbeat_by_managed_service_time(self):
+        with patch('cfguard.runner.time.monotonic', side_effect=[1000, 1230]), \
+                patch('cfguard.runner.time_budget') as budget:
+            self.assertEqual(self.invoke(['run', '--scheduled']),
+                             (5, 1, 1, 'healthchecks heartbeat: transport_error\n'))
+            self.assertGreater(budget.call_args.args[0], 0)
+            self.assertLess(budget.call_args.args[0], 10)
+        with patch('cfguard.runner.time.monotonic', side_effect=[1000, 1239]):
+            self.assertEqual(self.invoke(['run', '--scheduled']),
+                             (5, 0, 1, 'healthchecks heartbeat: skipped_service_deadline\n'))
+
     def test_incomplete_runs_and_other_entry_points_do_not_ping(self):
-        self.assertEqual(self.invoke(['run', '--scheduled'], reason='collection_failed'),
+        self.assertEqual(self.invoke(['run', '--scheduled'], provider_read=False),
                          (5, 0, 1, 'healthchecks heartbeat: skipped_collection_failed\n'))
         self.assertEqual(self.invoke(['run', '--scheduled'], deadline=True), (3, 0, 1, ''))
         self.assertEqual(self.invoke(['run', '--scheduled'], configured=False), (5, 0, 1, ''))
