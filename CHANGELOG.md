@@ -5,6 +5,8 @@ production-readiness certification is claimed.
 
 ## [Unreleased]
 
+## [0.1.0-alpha.1] - 2026-11-28
+
 ### Sharing preparation
 
 - Credential-free synthetic monitoring demo with temporary state and simulated
@@ -23,6 +25,9 @@ production-readiness certification is claimed.
 
 ### Added
 
+- Optional scheduled [Healthchecks.io completion signal](docs/runbook.md#healthchecksio-completion-signals).
+  A ping requires a current successful provider read for every configured account.
+  The runbook covers migration from a separate sender and rollback.
 - Optional integrated `cfguard.monitoring` sampler/watcher for guard liveness,
   delayed notifications, every validated positive USD subscription row, and
   explicit Worker/zone inventory baselines. Sanitized observations can cross a
@@ -101,6 +106,5 @@ evidence, independent review and upgrade boundaries.
 ### Verification limits
 
 Recorded offline and disposable Linux evidence is described in
-[docs/evidence.md](docs/evidence.md). No live Cloudflare access, production install,
-real alert receipt, 24-hour observation or live cutoff is claimed. Source publication
-does not establish those live outcomes or announce a versioned release.
+[docs/evidence.md](docs/evidence.md). See [the alpha release notes](docs/releases/v0.1.0-alpha.1.md)
+for the published source, verification scope and live acceptance checks.

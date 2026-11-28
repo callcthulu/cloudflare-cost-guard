@@ -66,6 +66,10 @@ Exit codes: `0` completed, `2` invalid config, `3` unknown/collection/runtime
 failure, `4` warning/incident, `5` action or pending/failed notification. For a run,
 precedence is **5 > 4 > 3 > 0**; inspect JSON as well as the exit code.
 
+An optional [Healthchecks.io heartbeat](docs/runbook.md#healthchecksio-completion-signals)
+reports scheduled completion when at least one current provider source succeeds
+for each account. Check source coverage and alert delivery separately.
+
 Keep credentials, real configuration and deployment evidence outside Git. Optional
 [independent monitoring](docs/monitoring.md) adds a read-only sampler and a watcher
 on another host: guard outages, delayed notifications, positive subscription fees
@@ -92,9 +96,12 @@ alongside this tool; those alerts do not pause usage either.
 
 ## Verification and release status
 
-This is early software. The [prepared prerelease notes](docs/releases/v0.1.0-alpha.1.md)
-describe scope, upgrade precautions and limits. Source tests are not a live cutoff
-canary or proof of a complete bill. Run the credential-free suite from the root:
+This is early software. The [prerelease notes](docs/releases/v0.1.0-alpha.1.md)
+describe scope, upgrade precautions and limits. [GitHub Releases](https://github.com/callcthulu/cloudflare-cost-guard/releases)
+lists the reviewed commit and CI results for published prereleases. The
+credential-free suite checks source behavior with synthetic evidence. Live
+installation, provider collection and cutoff require separate verification.
+Run the suite from the root:
 
 ```sh
 python3 -B -m unittest discover -s tests -v

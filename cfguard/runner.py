@@ -16,7 +16,7 @@ from pathlib import Path
 from .config import ConfigError, load_config
 from .config import billing_window
 from .models import Decision, RatedCharge, ResourceKey, Snapshot
-from .notify import deliver
+from .notify import deliver, ping_healthchecks
 from .policy import evaluate
 from .state import Locked, RunLock, Store, encode, resource_label
 
@@ -181,6 +181,14 @@ def run_once(config, *, now=None, client_factory=None, probe=False, preview=Fals
                 try:
                     client = factory(account.read_token_file)
                     snapshot = client.collect(account, now, include_rated=fetch_rated)
+                    # Only this collection can prove liveness, before adding hourly cached evidence.
+                    provider_read_succeeded = (
+                        any(status == 'complete' for source, status in snapshot.coverage.items()
+                            if source.startswith('subscriptions.'))
+                        or snapshot.coverage.get('billing_info') == 'parsed'
+                        or bool(snapshot.rated_charges)
+                        or any(row.value is not None for row in snapshot.observations)
+                    )
                     if not probe and not preview:
                         snapshot = _rated_snapshot(store, account, snapshot, now, fetch_rated)
                         store.save_snapshot(snapshot)
@@ -195,6 +203,7 @@ def run_once(config, *, now=None, client_factory=None, probe=False, preview=Fals
                 except RunDeadline:
                     raise
                 except (CloudflareError, OSError, ValueError, TypeError, KeyError):
+                    provider_read_succeeded = False
                     snapshot = Snapshot(account.account_id, (), (), (), {'collection': 'unknown'}, now)
                     decisions = (Decision(ResourceKey(account.account_id, 'account', 'monitor'),
                                           'unknown', 'collection_failed', metric='collection'),)
@@ -219,6 +228,7 @@ def run_once(config, *, now=None, client_factory=None, probe=False, preview=Fals
                 if 'tripped' in statuses or 'warning' in statuses:
                     conditions.add(4)
                 report['accounts'].append({'account_ref': label, 'coverage': report_coverage(snapshot.coverage),
+                    'provider_read_succeeded': provider_read_succeeded,
                     'decisions': [{'scope': d.key.scope, 'resource_ref': resource_label(d.key), 'status': d.status,
                                    'reason_code': d.reason_code, 'metric': d.metric,
                                    'value': str(d.value) if d.value is not None else None,
@@ -338,6 +348,8 @@ def _prepare_cutoff(config, args):
 
 
 def main(argv=None):
+    # The managed service has a 240s timeout. Leave time for startup and shutdown.
+    heartbeat_deadline = time.monotonic() + 240 - 5
     parser = argparse.ArgumentParser(description='Cloudflare budget guard with explicitly armed Worker cutoffs; not a guaranteed bill cap.')
     parser.add_argument('command', choices=('validate', 'show-policy', 'probe', 'run', 'status', 'rearm', 'enforce-preview', 'prepare-cutoff', 'test-notification'))
     parser.add_argument('--config', type=Path, required=True)
@@ -350,7 +362,10 @@ def main(argv=None):
                         help='status only: include private local resource mapping; do not share output')
     parser.add_argument('--target', help='test-notification only: exact configured target ID')
     parser.add_argument('--send', action='store_true', help='test-notification only: send one synthetic notification')
+    parser.add_argument('--scheduled', action='store_true',
+                        help='run only: enable the configured Healthchecks completion signal')
     args = parser.parse_args(argv)
+    heartbeat_file = None
     try:
         config = load_config(args.config)
         if args.show_identities and args.command != 'status':
@@ -359,6 +374,8 @@ def main(argv=None):
             raise ConfigError('output is a prepare-cutoff-only option')
         if (args.target is not None or args.send) and args.command != 'test-notification':
             raise ConfigError('notification test flags require test-notification')
+        if args.scheduled and args.command != 'run':
+            raise ConfigError('scheduled flag requires run')
         if args.command == 'validate':
             report, code = {'valid': True, 'mode': config.mode, 'accounts': len(config.accounts),
                             'resources': len(config.resources)}, 0
@@ -376,6 +393,8 @@ def main(argv=None):
             code = 0 if report.get('preview') or report.get('accepted') else 5
         elif args.command in ('run', 'probe', 'enforce-preview'):
             code, report = run_once(config, probe=args.command == 'probe', preview=args.command == 'enforce-preview')
+            if args.scheduled:
+                heartbeat_file = config.healthchecks_ping_url_file
         elif args.command == 'prepare-cutoff':
             report, code = _prepare_cutoff(config, args), 0
         else:
@@ -419,7 +438,21 @@ def main(argv=None):
         report, code = {'error': 'run_deadline_exceeded', 'collection': 'unknown'}, 3
     except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
         report, code = {'error': 'runtime_failure'}, 3
-    print(json.dumps(report, sort_keys=True, allow_nan=False, indent=2 if args.command == 'show-policy' else None))
+    print(json.dumps(report, sort_keys=True, allow_nan=False,
+                     indent=2 if args.command == 'show-policy' else None), flush=True)
+    if heartbeat_file is not None:
+        remaining = heartbeat_deadline - time.monotonic()
+        if not all(account['provider_read_succeeded'] for account in report['accounts']):
+            outcome = 'skipped_collection_failed'
+        elif remaining <= 0:
+            outcome = 'skipped_service_deadline'
+        else:
+            try:
+                with time_budget(min(12, remaining)):
+                    outcome = ping_healthchecks(heartbeat_file)
+            except RunDeadline:
+                outcome = 'transport_deadline'
+        print(f'healthchecks heartbeat: {outcome}', file=sys.stderr)
     return code
 
 
