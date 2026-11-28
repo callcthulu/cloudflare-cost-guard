@@ -1,6 +1,7 @@
 """Offline fixtures follow the linked Cloudflare contracts, never live credentials."""
 import json
 import hashlib
+import http.client
 import os
 import ssl
 import tempfile
@@ -38,12 +39,67 @@ class FakeHTTP:
 
 
 class CollectorTests(unittest.TestCase):
-    def test_deep_json_is_sanitized_and_other_account_can_continue(self):
-        body = b'{"success":true,"result":[],"unused":' + b'[' * 20000 + b'0' + b']' * 20000 + b'}'
-        client = self.client(lambda _: HttpResponse(200,body,{}))
-        with self.assertRaisesRegex(CloudflareError,'invalid_json'):
-            client.request('GET','/accounts/' + self.account.account_id + '/subscriptions')
+    def malformed_http(self, request):
+        raise http.client.BadStatusLine('SYNTHETIC_PRIVATE_RESPONSE')
+
+    def test_malformed_http_reads_retry_bounded_and_hide_response_details(self):
+        client=self.client(self.malformed_http)
+        with self.assertRaises(CloudflareError) as caught:
+            client.request('GET','/accounts/'+self.account.account_id+'/subscriptions')
+        self.assertEqual(str(caught.exception),'transport_unavailable')
+        self.assertTrue(caught.exception.__suppress_context__)
+        self.assertEqual(len(self.http.calls),2)
+        self.assertNotIn('SYNTHETIC_PRIVATE_RESPONSE',str(caught.exception))
+
+    def test_malformed_http_mutation_is_one_attempt_and_sanitized(self):
+        client=self.client(self.malformed_http)
+        with self.assertRaises(CloudflareError) as caught:
+            client.request('DELETE','/accounts/'+self.account.account_id+'/workers/scripts/sample?force=false')
+        self.assertEqual(str(caught.exception),'transport_unavailable')
         self.assertEqual(len(self.http.calls),1)
+
+    def test_malformed_public_probe_stays_unknown_without_credentials(self):
+        client=self.client(self.malformed_http)
+        self.assertEqual(client.probe_endpoint('https://sample.workers.dev/'),'unknown')
+        self.assertEqual(len(self.http.calls),1)
+        self.assertIsNone(self.http.calls[0].get_header('Authorization'))
+
+    def test_usage_ledger_buckets_coalesce_statuses_without_overlapping_aggregates(self):
+        def handler(req):
+            if req.full_url.endswith('/graphql'):
+                data = json.loads(self.healthy(req).body)
+                rows = data['data']['viewer']['accounts'][0]['workersInvocationsAdaptive']
+                rows.append({'sum': {'requests': 3}, 'dimensions': {
+                    **rows[0]['dimensions'], 'status': 'exception',
+                    'datetime': (datetime.fromisoformat(rows[0]['dimensions']['datetime']) + timedelta(seconds=10)).isoformat()}})
+                return response(data)
+            return self.healthy(req)
+        snapshot = self.client(handler).collect(self.account, NOW)
+        self.assertEqual(len(snapshot.usage_buckets), 5)
+        self.assertEqual(sum((o.value for o in snapshot.usage_buckets), Decimal(0)), Decimal(25))
+        self.assertTrue(all(o.period_end - o.period_start == timedelta(minutes=1) for o in snapshot.usage_buckets))
+        self.assertTrue(all(o.data_through == o.period_start + timedelta(seconds=10) for o in snapshot.usage_buckets))
+        self.assertTrue(all(o.key.scope == 'resource' and o.sampled is None for o in snapshot.usage_buckets))
+
+    def test_failed_usage_collection_does_not_emit_zero_ledger_buckets(self):
+        snapshot = self.client(lambda req: response({'errors': [{'message': 'synthetic'}]})
+                               if req.full_url.endswith('/graphql') else self.healthy(req)).collect(self.account, NOW)
+        self.assertEqual(snapshot.usage_buckets, ())
+        self.assertIn('unknown', snapshot.coverage['workers.requests'])
+
+    def test_json_recursion_error_is_sanitized_without_poisoning_client(self):
+        client = self.client(self.healthy)
+        path = '/accounts/' + self.account.account_id + '/subscriptions'
+        # Parser nesting limits vary by Python build; inject the documented failure.
+        with patch('cfguard.cloudflare.json.loads', side_effect=RecursionError('synthetic sentinel')):
+            with self.assertRaises(CloudflareError) as caught:
+                client.request('GET', path)
+        self.assertEqual(str(caught.exception), 'invalid_json')
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+        self.assertEqual(len(self.http.calls), 1)
+        self.assertEqual(client.request('GET', path)['result'][0]['id'], 'sub-free')
+        self.assertEqual(len(self.http.calls), 2)
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
