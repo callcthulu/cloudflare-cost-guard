@@ -96,9 +96,12 @@ alongside this tool; those alerts do not pause usage either.
 
 ## Verification and release status
 
-This is early software. The [prepared prerelease notes](docs/releases/v0.1.0-alpha.1.md)
-describe scope, upgrade precautions and limits. Source tests are not a live cutoff
-canary or proof of a complete bill. Run the credential-free suite from the root:
+This is early software. The [prerelease notes](docs/releases/v0.1.0-alpha.1.md)
+describe scope, upgrade precautions and limits. [GitHub Releases](https://github.com/callcthulu/cloudflare-cost-guard/releases)
+lists the reviewed commit and CI results for published prereleases. The
+credential-free suite checks source behavior with synthetic evidence. Live
+installation, provider collection and cutoff require separate verification.
+Run the suite from the root:
 
 ```sh
 python3 -B -m unittest discover -s tests -v
