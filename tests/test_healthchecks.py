@@ -90,6 +90,20 @@ class HealthchecksTests(unittest.TestCase):
             self.assertEqual(ping_healthchecks(URL_FILE), 'http_404')
             post.assert_called_once()
 
+    def test_malformed_transport_response_preserves_report_and_exit_code(self):
+        config = Config(healthchecks_ping_url_file=URL_FILE)
+        report = {'accounts': [{'provider_read_succeeded': True}]}
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch('cfguard.runner.load_config', return_value=config), \
+                patch('cfguard.runner.run_once', return_value=(4, report)), \
+                patch('cfguard.notify._protected_text', return_value=URL), \
+                patch('urllib.request.OpenerDirector.open', side_effect=ValueError('private response')) as send, \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            self.assertEqual(main(['run', '--scheduled', '--config', '/unused']), 4)
+        self.assertEqual(json.loads(stdout.getvalue()), report)
+        self.assertEqual(stderr.getvalue(), 'healthchecks heartbeat: transport_error\n')
+        send.assert_called_once()
+
     def invoke(self, command, provider_read=True, code=5, *, deadline=False, configured=True):
         report = {'collection': 'unknown', 'accounts': [{'provider_read_succeeded': provider_read}]}
         config = Config(healthchecks_ping_url_file=URL_FILE if configured else None)

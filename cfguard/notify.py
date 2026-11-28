@@ -91,6 +91,9 @@ def ping_healthchecks(url_file):
         except urllib.error.HTTPError as error:
             status = error.code
             error.close()
+        except ValueError:
+            # urllib can reject a malformed response header before returning an HTTP status.
+            return 'transport_error'
         except (OSError, http.client.HTTPException):
             outcome = 'transport_error'
             continue
