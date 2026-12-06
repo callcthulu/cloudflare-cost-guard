@@ -155,6 +155,17 @@ an armed service for this check.
    sender, verify its scheduled pings, then remove the optional heartbeat
    setting through a managed update and pause the new check.
 
+If a parallel check is unavailable, you can reuse the existing check in a
+handoff. Stage and validate the protected source config first. Immediately after
+a fresh accepted legacy ping, record the old timer's enablement, disable and
+stop it, and let its service finish. Stop the Guard timer and wait for any active
+run to finish. Take the usual backup, apply the managed update below and start
+the Guard timer. Keep the existing check routing and verify two scheduled reports
+with matching accepted heartbeats. If the integrated signal fails, stop the Guard
+timer and wait for its service to finish. Restore the previous config through the
+managed installer, restore the old timer's enablement and resume both original
+timers. Keep the old unit and its protected configuration for rollback.
+
 ## Configuration updates, upgrades and token rotation
 
 For optional Worker cutoff, follow [the arming procedure](automatic-cutoff.md#arm-and-preview).

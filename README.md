@@ -68,7 +68,8 @@ precedence is **5 > 4 > 3 > 0**; inspect JSON as well as the exit code.
 
 An optional [Healthchecks.io heartbeat](docs/runbook.md#healthchecksio-completion-signals)
 reports scheduled completion when at least one current provider source succeeds
-for each account. Check source coverage and alert delivery separately.
+for each account. If it reports DOWN while Guard runs continue, follow the
+[heartbeat troubleshooting steps](docs/troubleshooting.md#repeated-healthchecks-down-alerts).
 
 Keep credentials, real configuration and deployment evidence outside Git. Optional
 [independent monitoring](docs/monitoring.md) adds a read-only sampler and a watcher
