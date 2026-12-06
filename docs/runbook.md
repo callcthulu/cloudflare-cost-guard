@@ -100,6 +100,18 @@ full coverage or enforcement readiness from an enabled timer, HTTP 2xx, offline
 tests or these observe gates. Nonzero incident exits can mark the service failed;
 the timer continues scheduling. See [troubleshooting](troubleshooting.md).
 
+### Production observe checks
+
+Use the scheduled JSON reports and completion check to assess liveness. Check
+each account's `coverage` separately. A known `billing_account_coverage: unavailable`
+with `billing_info: parsed` means Cloudflare reported that the account lacks V1
+billable-usage coverage. Monthly rated charges stay unknown. Subscription
+commitments and any validated positive rated rows remain separate evidence.
+A completed run can also have missing or stale Workers analytics. Keep those data
+unknown and record the expected unavailable sources for each deployment. Investigate
+a missed heartbeat, loss of a source that previously worked, or pending/failed
+notification delivery. See [coverage troubleshooting](troubleshooting.md#unknown-sources-warnings-and-zero-spend-assumptions).
+
 ### Healthchecks.io completion signals
 
 For a Healthchecks.io check intended to track scheduled run completion,
