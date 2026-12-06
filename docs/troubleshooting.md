@@ -44,6 +44,24 @@ sudo journalctl -u cloudflare-cost-guard.service --since '30 minutes ago' --no-p
 cfguard status --config /etc/cloudflare-cost-guard/config.json
 ```
 
+## Repeated Healthchecks DOWN alerts
+
+Compare the Healthchecks event times with the Guard journal and, if present, the
+separate sender's journal. Look for each run's JSON report and the matching
+heartbeat result. The integrated sender logs `healthchecks heartbeat: accepted`
+when Healthchecks accepts the signal. A report with
+`provider_read_succeeded: true` for every account can qualify even when the
+collection is `unknown`.
+
+A separate timer that polls `cfguard status` can see the previous run if it
+starts early. It can hit the exclusive state lock if the Guard starts first.
+If the sender acquires the lock first, the Guard can itself report
+`overlapping_run`. An `After=` dependency orders jobs when both are pending,
+so independently scheduled timers can still race. Use the
+[integrated completion signal](runbook.md#healthchecksio-completion-signals) to
+send the heartbeat from the same run that collected the evidence. Compare later
+scheduled reports and accepted pings before tuning the check's grace time.
+
 ## Configuration or install is refused
 
 - Use JSON, not JSON with comments, trailing commas or duplicate keys. Amounts

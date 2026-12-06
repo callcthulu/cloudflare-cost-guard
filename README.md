@@ -56,9 +56,10 @@ reads or opening state. `probe` collects read-only evidence without sending aler
 `run` evaluates policy and delivers queued alerts; `status` reads local execution
 state and displays current policies. `test-notification` previews one synthetic
 message using configuration only; explicit `--send` sends it to the selected target.
-It never collects Cloudflare data or flushes queued incidents. Unknown or warning results
-need attention. With no notification receiver, pending alerts can produce exit 5;
-that does not establish collection health or alert receipt. See
+It never collects Cloudflare data or flushes queued incidents. Review warnings and
+check unknown results against the expected source coverage. With no notification
+receiver, pending alerts can produce exit 5. Check collection health and alert
+receipt separately. See
 [configuration](docs/configuration.md), [operations](docs/runbook.md) and
 [troubleshooting](docs/troubleshooting.md).
 
@@ -68,7 +69,8 @@ precedence is **5 > 4 > 3 > 0**; inspect JSON as well as the exit code.
 
 An optional [Healthchecks.io heartbeat](docs/runbook.md#healthchecksio-completion-signals)
 reports scheduled completion when at least one current provider source succeeds
-for each account. Check source coverage and alert delivery separately.
+for each account. If it reports DOWN while Guard runs continue, follow the
+[heartbeat troubleshooting steps](docs/troubleshooting.md#repeated-healthchecks-down-alerts).
 
 Keep credentials, real configuration and deployment evidence outside Git. Optional
 [independent monitoring](docs/monitoring.md) adds a read-only sampler and a watcher
@@ -96,12 +98,17 @@ alongside this tool; those alerts do not pause usage either.
 
 ## Verification and release status
 
-This is early software. The [prerelease notes](docs/releases/v0.1.0-alpha.1.md)
-describe scope, upgrade precautions and limits. [GitHub Releases](https://github.com/callcthulu/cloudflare-cost-guard/releases)
-lists the reviewed commit and CI results for published prereleases. The
-credential-free suite checks source behavior with synthetic evidence. Live
-installation, provider collection and cutoff require separate verification.
-Run the suite from the root:
+The production deployment runs in observe mode, with scheduled Cloudflare reads
+and an external completion check. Provider coverage varies by account and source.
+Unavailable billing data stays unknown, and subscription commitments remain separate
+from monthly rated charges. See the [operations runbook](docs/runbook.md#production-observe-checks).
+
+The GitHub release `v0.1.0-alpha.1` remains a monitoring preview. Its scope and
+upgrade precautions are in the [prerelease notes](docs/releases/v0.1.0-alpha.1.md).
+The reviewed commit and CI results are listed in [GitHub Releases](https://github.com/callcthulu/cloudflare-cost-guard/releases).
+The credential-free suite checks source behavior with synthetic evidence. Verify
+each live installation, provider collection and any cutoff separately. Run the
+suite from the root:
 
 ```sh
 python3 -B -m unittest discover -s tests -v

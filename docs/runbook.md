@@ -100,6 +100,18 @@ full coverage or enforcement readiness from an enabled timer, HTTP 2xx, offline
 tests or these observe gates. Nonzero incident exits can mark the service failed;
 the timer continues scheduling. See [troubleshooting](troubleshooting.md).
 
+### Production observe checks
+
+Use the scheduled JSON reports and completion check to assess liveness. Check
+each account's `coverage` separately. A known `billing_account_coverage: unavailable`
+with `billing_info: parsed` means Cloudflare reported that the account lacks V1
+billable-usage coverage. Monthly rated charges stay unknown. Subscription
+commitments and any validated positive rated rows remain separate evidence.
+A completed run can also have missing or stale Workers analytics. Keep those data
+unknown and record the expected unavailable sources for each deployment. Investigate
+a missed heartbeat, loss of a source that previously worked, or pending/failed
+notification delivery. See [coverage troubleshooting](troubleshooting.md#unknown-sources-warnings-and-zero-spend-assumptions).
+
 ### Healthchecks.io completion signals
 
 For a Healthchecks.io check intended to track scheduled run completion,
@@ -154,6 +166,17 @@ an armed service for this check.
    and check active. To roll back after switching, resume the old check and
    sender, verify its scheduled pings, then remove the optional heartbeat
    setting through a managed update and pause the new check.
+
+If a parallel check is unavailable, you can reuse the existing check in a
+handoff. Stage and validate the protected source config first. Immediately after
+a fresh accepted legacy ping, record the old timer's enablement, disable and
+stop it, and let its service finish. Stop the Guard timer and wait for any active
+run to finish. Take the usual backup, apply the managed update below and start
+the Guard timer. Keep the existing check routing and verify two scheduled reports
+with matching accepted heartbeats. If the integrated signal fails, stop the Guard
+timer and wait for its service to finish. Restore the previous config through the
+managed installer, restore the old timer's enablement and resume both original
+timers. Keep the old unit and its protected configuration for rollback.
 
 ## Configuration updates, upgrades and token rotation
 
