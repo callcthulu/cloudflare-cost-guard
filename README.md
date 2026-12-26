@@ -75,7 +75,10 @@ for each account. If it reports DOWN while Guard runs continue, follow the
 Keep credentials, real configuration and deployment evidence outside Git. Optional
 [independent monitoring](docs/monitoring.md) adds a read-only sampler and a watcher
 on another host: guard outages, delayed notifications, positive subscription fees
-and Worker/zone inventory drift. Use `python -B -m cfguard.monitoring`; the main
+and Worker/zone inventory drift. The watcher counts account references and
+per-account coverage sources once per list. Repeated account references and
+repeated coverage sources are treated as unknown for the affected scopes.
+Use `python -B -m cfguard.monitoring`; the main
 installer does not configure or start these optional services. Offline tests do
 not prove live provider access, notification delivery or a maximum bill.
 
