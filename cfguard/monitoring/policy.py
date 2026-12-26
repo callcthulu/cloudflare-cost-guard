@@ -1,6 +1,7 @@
 """Pure, conservative assessment of sanitized version-1 observations."""
 
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -127,13 +128,13 @@ def assess(observation, now, policy=None):
             issue("notification_backlog", "guard:notifications", details={"pending": pending})
 
     accounts = observation["accounts"]
-    refs = [a.get("account_ref") for a in accounts if isinstance(a, dict)]
-    duplicate_refs = {r for r in refs if _reference(r) and refs.count(r) > 1}
-    if len(refs) == len(accounts) and all(_reference(r) for r in refs) and not duplicate_refs:
+    refs = Counter(a["account_ref"] for a in accounts
+                   if isinstance(a, dict) and _reference(a.get("account_ref")))
+    if len(refs) == len(accounts):
         verified.add("accounts")
     for account in accounts:
         if (not isinstance(account, dict) or not _reference(account.get("account_ref")) or
-                account["account_ref"] in duplicate_refs):
+                refs[account["account_ref"]] > 1):
             issue("accounts_unknown", "accounts")
             continue
         ref = account["account_ref"]
@@ -172,7 +173,8 @@ def assess(observation, now, policy=None):
             if not _items(coverage) or not coverage:
                 issue("coverage_unknown", scope + ":coverage", ref)
             else:
-                sources = [c.get("source") for c in coverage if isinstance(c, dict)]
+                sources = Counter(c["source"] for c in coverage
+                                  if isinstance(c, dict) and _source(c.get("source")))
                 for row in coverage:
                     if not isinstance(row, dict) or not _source(row.get("source")):
                         issue("coverage_unknown", scope + ":coverage", ref)
@@ -181,7 +183,7 @@ def assess(observation, now, policy=None):
                     coverage_scope = scope + ":coverage:" + source
                     status, known = row.get("status"), row.get("known_limitation")
                     valid = isinstance(status, str) and status in _STATES and type(known) is bool
-                    if sources.count(source) > 1 or not valid:
+                    if sources[source] > 1 or not valid:
                         issue("coverage_unknown", coverage_scope, ref)
                     elif known and status in _LIMITATIONS:
                         limitations.append({"scope": coverage_scope, "resource_ref": ref,

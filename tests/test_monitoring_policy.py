@@ -254,7 +254,29 @@ class PolicyTests(unittest.TestCase):
         obs["accounts"].append(copy.deepcopy(obs["accounts"][0]))
         result = self.check(obs)
         self.assertIn("accounts_unknown", self.reasons(result))
+        self.assertNotIn("accounts", result["verified_scopes"])
         self.assertFalse(any(s.startswith(AS) for s in result["verified_scopes"]))
+
+    def test_invalid_and_duplicate_keys_do_not_mask_independent_evidence(self):
+        obs = observation()
+        account = obs["accounts"][0]
+        other = copy.deepcopy(account)
+        other["account_ref"] = R
+        obs["accounts"].extend([{"account_ref": []}, other])
+        coverage = account["coverage"]
+        coverage.extend([dict(coverage[0], status="unavailable", known_limitation=True),
+                         {"source": {}}, dict(coverage[0], source="billing_info")])
+
+        result = self.check(obs)
+        verified = result["verified_scopes"]
+        self.assertIn("accounts_unknown", self.reasons(result))
+        self.assertIn("coverage_unknown", self.reasons(result))
+        self.assertNotIn("accounts", verified)
+        self.assertNotIn(AS + ":coverage", verified)
+        self.assertNotIn(AS + ":coverage:billing_account_coverage", verified)
+        self.assertEqual(result["limitations"], [])
+        self.assertIn(AS + ":coverage:billing_info", verified)
+        self.assertIn("account:" + R + ":coverage", verified)
 
     def test_malformed_account_group_recovers_only_with_valid_unique_identities(self):
         obs = observation()
